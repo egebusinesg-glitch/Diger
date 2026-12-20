@@ -1,0 +1,1185 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Light Wars AR: Siber Parti</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Orbitron:wght@500;700;900&display=swap" rel="stylesheet">
+    <!-- PeerJS (WebRTC P2P), QRCode.js & jsQR -->
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+    <!-- TensorFlow.js & COCO-SSD (Gerçek Zamanlı İnsan Algılama) -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        html, body {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            overflow: hidden; background-color: #03050e;
+            font-family: 'Inter', sans-serif; touch-action: manipulation; color: #e2e8f0;
+        }
+        .font-cyber { font-family: 'Orbitron', sans-serif; }
+
+        #cameraFeed {
+            position: fixed; inset: 0; width: 100%; height: 100%;
+            object-fit: cover; z-index: 1; display: none;
+            filter: contrast(1.06) saturate(1.1) brightness(0.9);
+        }
+        #gameCanvas {
+            position: fixed; inset: 0; width: 100%; height: 100%;
+            z-index: 2; display: block; cursor: crosshair;
+        }
+        .scanlines {
+            position: fixed; inset: 0; z-index: 3; pointer-events: none;
+            background: repeating-linear-gradient(0deg, rgba(0,243,255,0.015) 0px, rgba(0,243,255,0.015) 1px, transparent 1px, transparent 3px);
+        }
+        #damageVignette {
+            position: fixed; inset: 0; z-index: 6; pointer-events: none; opacity: 0;
+            background: radial-gradient(circle, transparent 40%, rgba(255,0,50,0.85) 100%);
+            transition: opacity 0.14s ease-out;
+        }
+        #hitFlash {
+            position: fixed; inset: 0; z-index: 5; pointer-events: none; opacity: 0;
+            transition: opacity 0.1s ease-out;
+        }
+        #damageDirection {
+            position: fixed; top: 50%; left: 50%; width: 220px; height: 220px;
+            transform: translate(-50%, -50%) rotate(0deg); z-index: 12; pointer-events: none;
+            opacity: 0; transition: opacity 0.18s ease-out;
+        }
+        #incomingDamageText {
+            position: fixed; top: 34%; left: 50%; transform: translate(-50%, -50%) scale(0.8);
+            z-index: 15; pointer-events: none; opacity: 0;
+            transition: opacity 0.12s ease-out, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+            text-shadow: 0 0 24px rgba(255,0,60,0.95), 0 0 8px #000;
+        }
+        #incomingDamageText.show { opacity: 1; transform: translate(-50%, -50%) scale(1.15); }
+        #sniperScopeOverlay {
+            position: fixed; inset: 0; z-index: 7; pointer-events: none;
+            background: radial-gradient(circle at center, transparent 32%, rgba(2,6,23,0.97) 35%, #02040a 100%);
+        }
+        .shell-casing {
+            position: fixed; z-index: 9; pointer-events: none; width: 12px; height: 5px;
+            border-radius: 2px; background: linear-gradient(90deg, #00f3ff, #ffffff, #0088ff);
+            box-shadow: 0 0 8px rgba(0,243,255,0.9);
+            animation: ejectShell 0.55s cubic-bezier(0.2, 0.8, 0.4, 1) forwards;
+        }
+        @keyframes ejectShell {
+            0% { transform: translate(0, 0) rotate(0deg) scale(1); opacity: 1; }
+            45% { transform: translate(75px, -85px) rotate(240deg) scale(0.95); opacity: 1; }
+            100% { transform: translate(150px, 60px) rotate(560deg) scale(0.6); opacity: 0; }
+        }
+        @keyframes screenShake {
+            0%, 100% { transform: translate(0, 0); }
+            15% { transform: translate(-5px, 4px) rotate(-0.3deg); }
+            35% { transform: translate(5px, -3px) rotate(0.3deg); }
+            55% { transform: translate(-3px, -3px); }
+            75% { transform: translate(4px, 2px); }
+        }
+        .shake { animation: screenShake 0.18s cubic-bezier(.36,.07,.19,.97) both; }
+
+        #weaponContainer {
+            position: fixed; bottom: -16px; right: -14px;
+            width: min(350px, 76vw); height: min(270px, 46vh);
+            z-index: 8; pointer-events: none; transform-origin: 85% 95%;
+            transition: transform 0.07s cubic-bezier(0.22, 1, 0.36, 1);
+            animation: weaponBreath 3.2s ease-in-out infinite;
+        }
+        @keyframes weaponBreath {
+            0%, 100% { transform: translateY(0px) rotate(0deg); }
+            50% { transform: translateY(5px) rotate(-0.6deg); }
+        }
+        #weaponContainer.recoil-rifle { animation: none; transform: translate(18px, 22px) rotate(6deg) scale(1.03); }
+        #weaponContainer.recoil-pistol { animation: none; transform: translate(10px, 16px) rotate(11deg) scale(1.04); }
+        #weaponContainer.recoil-sniper { animation: none; transform: translate(28px, 30px) rotate(9deg) scale(1.06); }
+        #weaponContainer.reloading { animation: none; transform: translateY(55px) rotate(-18deg); transition: transform 0.3s ease-in-out; }
+
+        #muzzleFlash {
+            position: absolute; top: 12%; left: 2%; width: 110px; height: 110px;
+            opacity: 0; pointer-events: none; transform: translate(-50%, -50%) scale(0.7);
+            transition: opacity 0.05s ease-out, transform 0.05s ease-out;
+            filter: drop-shadow(0 0 18px #00f3ff);
+        }
+        #muzzleFlash.active { opacity: 1; transform: translate(-50%, -50%) scale(1.18) rotate(15deg); }
+
+        #crosshair {
+            position: fixed; top: 50%; left: 50%; width: 76px; height: 76px;
+            transform: translate(-50%, -50%); z-index: 9; pointer-events: none;
+            transition: transform 0.08s ease-out;
+        }
+        #crosshair.expand { transform: translate(-50%, -50%) scale(1.25); }
+        #crosshair.locked svg circle.outer-ring { stroke: #ff1e56; stroke-dasharray: none; stroke-width: 2.5; filter: drop-shadow(0 0 8px #ff1e56); }
+        #crosshair.locked svg line { stroke: #ff1e56; }
+        #crosshair.locked-head svg circle.outer-ring { stroke: #00ff88; stroke-dasharray: none; stroke-width: 2.8; filter: drop-shadow(0 0 10px #00ff88); }
+        #crosshair.locked-head svg line { stroke: #00ff88; }
+
+        #hitMarker {
+            position: fixed; top: 50%; left: 50%; width: 46px; height: 46px;
+            transform: translate(-50%, -50%) scale(0.6); z-index: 10; pointer-events: none;
+            opacity: 0; transition: opacity 0.09s ease-out, transform 0.09s ease-out;
+        }
+        #hitMarker.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+
+        .hud-glass {
+            background: rgba(5, 10, 24, 0.76);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(0, 243, 255, 0.28);
+        }
+        .neon-cyan { text-shadow: 0 0 10px rgba(0, 243, 255, 0.8); }
+        .neon-pink { text-shadow: 0 0 10px rgba(255, 0, 170, 0.8); }
+        .neon-red { text-shadow: 0 0 10px rgba(255, 45, 85, 0.85); }
+    </style>
+</head>
+<body class="bg-[#03050e]">
+
+    <!-- AR Kamera Arka Planı -->
+    <video id="cameraFeed" autoplay playsinline muted></video>
+    <!-- Ana Canvas (İnsan Kutuları, Lazerler, Simülasyon Gridi) -->
+    <canvas id="gameCanvas"></canvas>
+    <div class="scanlines"></div>
+    <div id="hitFlash"></div>
+    <div id="damageVignette"></div>
+
+    <!-- Sniper Optik Dürbün -->
+    <div id="sniperScopeOverlay" class="hidden">
+        <svg viewBox="0 0 400 400" class="w-full h-full">
+            <line x1="0" y1="200" x2="178" y2="200" stroke="rgba(0,243,255,0.65)" stroke-width="1.2"/>
+            <line x1="222" y1="200" x2="400" y2="200" stroke="rgba(0,243,255,0.65)" stroke-width="1.2"/>
+            <line x1="200" y1="0" x2="200" y2="178" stroke="rgba(0,243,255,0.65)" stroke-width="1.2"/>
+            <line x1="200" y1="222" x2="200" y2="400" stroke="rgba(0,243,255,0.65)" stroke-width="1.2"/>
+            <circle cx="200" cy="200" r="142" fill="none" stroke="rgba(255,0,170,0.45)" stroke-width="1.5" stroke-dasharray="6 6"/>
+            <circle cx="200" cy="200" r="3" fill="#ff0055"/>
+        </svg>
+    </div>
+
+    <!-- Yönlü Hasar Oku -->
+    <div id="damageDirection">
+        <svg viewBox="0 0 100 100" class="w-full h-full drop-shadow-[0_0_10px_rgba(255,0,60,0.95)]">
+            <path d="M50 4 L64 24 L50 18 L36 24 Z" fill="#ff1e56"/>
+            <path d="M30 16 A38 38 0 0 1 70 16" fill="none" stroke="rgba(255,30,86,0.75)" stroke-width="3" stroke-linecap="round"/>
+        </svg>
+    </div>
+
+    <!-- Dev Hasar Göstergesi -->
+    <div id="incomingDamageText" class="font-cyber text-4xl sm:text-6xl font-black text-rose-500 text-center">
+        <span id="incomingDamageValue">-25</span>
+        <div id="incomingAttackerText" class="text-xs sm:text-sm tracking-widest text-white mt-1"></div>
+    </div>
+
+    <!-- ELENDİN! / Respawn Ekranı -->
+    <div id="eliminatedOverlay" class="fixed inset-0 z-40 flex items-center justify-center bg-rose-950/75 backdrop-blur-md hidden">
+        <div class="text-center p-6 rounded-3xl border-2 border-rose-500/80 bg-slate-950/90 shadow-[0_0_50px_rgba(255,0,60,0.55)] max-w-xs w-full mx-4">
+            <div class="font-cyber text-xs tracking-widest text-rose-300 mb-1">SİSTEM DEVRE DIŞI</div>
+            <div class="font-cyber text-4xl font-black text-rose-500 neon-red mb-2">ELENDİN!</div>
+            <div id="eliminatedByText" class="text-xs text-slate-200 mb-4">Vuran: Rakip</div>
+            <div class="text-[11px] font-cyber text-cyan-300 mb-1">YENİDEN DOĞUŞ</div>
+            <div id="respawnTimerText" class="font-cyber text-5xl font-black text-white neon-cyan">4</div>
+        </div>
+    </div>
+
+    <!-- Nişangah & Kilit Rozeti -->
+    <div id="crosshair" class="hidden">
+        <svg viewBox="0 0 76 76" class="w-full h-full">
+            <circle class="outer-ring" cx="38" cy="38" r="24" fill="none" stroke="rgba(0,243,255,0.7)" stroke-width="1.6" stroke-dasharray="10 6"/>
+            <line x1="38" y1="6" x2="38" y2="22" stroke="#00f3ff" stroke-width="2"/>
+            <line x1="38" y1="54" x2="38" y2="70" stroke="#00f3ff" stroke-width="2"/>
+            <line x1="6" y1="38" x2="22" y2="38" stroke="#00f3ff" stroke-width="2"/>
+            <line x1="54" y1="38" x2="70" y2="38" stroke="#00f3ff" stroke-width="2"/>
+            <circle cx="38" cy="38" r="2.5" fill="#ff00aa"/>
+        </svg>
+        <div id="lockBadge" class="hidden absolute -bottom-6 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 rounded bg-rose-600/90 text-white font-cyber text-[9px] font-bold tracking-wider shadow-[0_0_12px_rgba(255,30,86,0.9)]">
+            HEDEF KİLİTLENDİ
+        </div>
+    </div>
+
+    <!-- Vuruş X İşareti -->
+    <div id="hitMarker">
+        <svg viewBox="0 0 46 46" class="w-full h-full">
+            <line id="hm1" x1="8" y1="8" x2="18" y2="18" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round"/>
+            <line id="hm2" x1="38" y1="8" x2="28" y2="18" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round"/>
+            <line id="hm3" x1="8" y1="38" x2="18" y2="28" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round"/>
+            <line id="hm4" x1="38" y1="38" x2="28" y2="28" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round"/>
+        </svg>
+    </div>
+
+    <!-- Birinci Şahıs Silah Katmanı -->
+    <div id="weaponContainer" class="hidden">
+        <div id="muzzleFlash">
+            <svg viewBox="0 0 120 120" class="w-full h-full">
+                <polygon points="60,2 72,42 115,34 80,60 118,86 72,78 60,118 48,78 2,86 40,60 5,34 48,42" fill="#00f3ff"/>
+                <circle cx="60" cy="60" r="18" fill="#ffffff"/>
+            </svg>
+        </div>
+        <div id="weaponSvgSlot" class="w-full h-full"></div>
+    </div>
+
+    <!-- ÜST HUD (Oyun İçi) -->
+    <div id="hudTop" class="fixed top-2 inset-x-2 z-20 flex items-start justify-between gap-2 hidden pointer-events-none">
+        <!-- Sol: Oyuncu Can, Kalkan & Oda -->
+        <div class="hud-glass rounded-2xl p-2.5 sm:px-3.5 min-w-[144px] pointer-events-auto">
+            <div class="flex items-center justify-between gap-2 mb-1">
+                <span id="hudPlayerName" class="text-[11px] font-bold text-white truncate max-w-[85px]">OYUNCU</span>
+                <span id="hudTeamBadge" class="text-[9px] font-cyber px-1.5 py-0.5 rounded bg-cyan-500/25 text-cyan-300">MAVİ</span>
+            </div>
+            <div class="relative w-full h-2.5 bg-slate-900/90 rounded-full overflow-hidden border border-slate-700">
+                <div id="hpTrailBar" class="absolute inset-y-0 left-0 bg-rose-500/75 transition-all duration-700 ease-out" style="width: 100%"></div>
+                <div id="hpBar" class="relative h-full bg-gradient-to-r from-emerald-500 to-cyan-400 transition-all duration-150" style="width: 100%"></div>
+            </div>
+            <div class="flex justify-between text-[10px] font-cyber mt-1">
+                <span id="hpText" class="text-emerald-300">100 HP</span>
+                <span id="shieldIndicator" class="text-cyan-300 hidden animate-pulse">🛡 KALKAN</span>
+            </div>
+        </div>
+
+        <!-- Orta: Skor & Oda Kodu -->
+        <div class="hud-glass rounded-2xl px-3 py-1.5 text-center hidden sm:block">
+            <div class="text-[9px] font-cyber text-fuchsia-300">ODA: <span id="hudRoomLabel">----</span></div>
+            <div id="hudScore" class="font-cyber text-lg font-black text-white neon-cyan leading-tight">0</div>
+            <div id="hudCombo" class="text-[9px] font-cyber text-amber-300 h-3"></div>
+        </div>
+
+        <!-- Sağ: AI Durum Rozeti & Kontroller -->
+        <div class="flex flex-col items-end gap-1.5 pointer-events-auto">
+            <div id="aiStatusBadge" class="hud-glass rounded-full px-2.5 py-1 text-[9px] font-cyber font-bold text-amber-300 border-amber-400/50 flex items-center gap-1.5">
+                <span id="aiDot" class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
+                <span id="aiStatusText">AI YÜKLENİYOR</span>
+            </div>
+            <div class="flex gap-1 flex-wrap justify-end">
+                <button id="scopeBtn" type="button" class="hidden hud-glass rounded-xl px-2 py-1.5 text-[10px] font-cyber font-bold text-fuchsia-300 border-fuchsia-400/60 active:scale-95 transition">DÜRBÜN</button>
+                <button id="testHitBtn" type="button" class="hud-glass rounded-xl px-2 py-1.5 text-[10px] font-cyber font-bold text-amber-300 border-amber-400/50 active:scale-95 transition">TEST VURUL</button>
+                <button id="soundToggleBtn" type="button" class="hud-glass rounded-xl px-2 py-1.5 text-xs active:scale-95 transition">🔊</button>
+                <button id="exitLobbyBtn" type="button" class="hud-glass rounded-xl px-2 py-1.5 text-[10px] font-cyber font-bold text-rose-300 border-rose-500/40 active:scale-95 transition">LOBİ</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Kill Feed & Hızlı Skor Tablosu -->
+    <div id="killFeed" class="fixed top-24 left-2 z-20 flex flex-col gap-1 pointer-events-none max-w-[215px]"></div>
+    <div id="miniLeaderboard" class="fixed top-24 right-2 z-20 hud-glass rounded-xl p-2 text-[10px] min-w-[125px] hidden pointer-events-none"></div>
+
+    <!-- ALT HUD (Silah Seçimi, Büyük Ateş Butonu, Mermi) -->
+    <div id="hudBottom" class="fixed bottom-2 inset-x-2 z-20 flex items-end justify-between gap-2 hidden pointer-events-none">
+        <!-- Sol: Silah Seçici & Kamera/Şarj -->
+        <div class="flex flex-col gap-1.5 pointer-events-auto">
+            <div class="flex gap-1">
+                <button type="button" data-weapon="rifle" class="weapon-pill hud-glass rounded-lg px-2.5 py-2 text-[10px] font-cyber font-bold border-cyan-400 text-cyan-300 active:scale-95">M4</button>
+                <button type="button" data-weapon="pistol" class="weapon-pill hud-glass rounded-lg px-2.5 py-2 text-[10px] font-cyber font-bold text-slate-300 active:scale-95">VIPER</button>
+                <button type="button" data-weapon="sniper" class="weapon-pill hud-glass rounded-lg px-2.5 py-2 text-[10px] font-cyber font-bold text-slate-300 active:scale-95">AEGIS</button>
+            </div>
+            <div class="flex gap-1">
+                <button id="toggleCamBtn" type="button" class="hud-glass rounded-lg px-2.5 py-2 text-[9px] font-cyber font-bold text-cyan-300 active:scale-95"><span id="camToggleText">AR / SİM</span></button>
+                <button id="reloadBtn" type="button" class="hud-glass rounded-lg px-2.5 py-2 text-[9px] font-cyber font-bold text-amber-300 active:scale-95">ŞARJ (R)</button>
+            </div>
+        </div>
+
+        <!-- Orta: Büyük Dokunmatik ATEŞ Butonu -->
+        <div class="pointer-events-auto">
+            <button id="fireBtn" type="button" class="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-gradient-to-br from-rose-500 to-fuchsia-600 border-2 border-white/70 shadow-[0_0_25px_rgba(255,30,86,0.75)] flex items-center justify-center font-cyber text-[10px] sm:text-xs font-black text-white active:scale-90 transition">
+                ATEŞ
+            </button>
+        </div>
+
+        <!-- Sağ: Mermi Sayacı -->
+        <div class="hud-glass rounded-2xl px-3 py-2 text-right min-w-[105px] pointer-events-auto">
+            <div id="weaponNameHud" class="text-[9px] font-cyber text-fuchsia-300">M4-CYBER</div>
+            <div id="ammoHud" class="font-cyber text-base font-black text-white leading-tight">24 / 24</div>
+            <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden mt-1">
+                <div id="ammoBar" class="h-full bg-gradient-to-r from-cyan-400 to-fuchsia-500 transition-all duration-100" style="width: 100%"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- BAŞLANGIÇ & LOBİ EKRANI (PeerJS + QR) -->
+    <div id="lobbyOverlay" class="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#03050e]/92 backdrop-blur-md overflow-y-auto">
+        <div class="w-full max-w-md hud-glass rounded-3xl p-5 sm:p-6 border-cyan-400/40 shadow-[0_0_45px_rgba(0,243,255,0.22)] my-auto">
+            <div class="text-center mb-4">
+                <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[10px] font-cyber tracking-widest mb-2">
+                    <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+                    AI İNSAN KİLİTLİ • P2P + QR
+                </div>
+                <h1 class="font-cyber text-2xl sm:text-3xl font-black text-white neon-cyan tracking-tight">
+                    LIGHT WARS <span class="text-fuchsia-400 neon-pink">AR</span>
+                </h1>
+                <p id="lobbyStatusText" class="text-[11px] text-cyan-200 mt-1 font-cyber">Oda kur, QR okut veya Demo Bot başlat</p>
+            </div>
+
+            <!-- Ana Lobi Görünümü -->
+            <div id="lobbyMainView" class="space-y-3">
+                <div>
+                    <label class="block text-[10px] font-cyber text-cyan-300 uppercase mb-1">Oyuncu Adın</label>
+                    <input id="playerNameInput" type="text" maxlength="14" value="Ajan" class="w-full rounded-xl bg-slate-900/90 border border-slate-700 focus:border-cyan-400 outline-none px-3 py-2.5 text-sm text-white font-semibold" placeholder="Adını yaz">
+                </div>
+                <div>
+                    <label class="block text-[10px] font-cyber text-slate-300 uppercase mb-1">Takım Seçimi</label>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button type="button" data-team="blue" class="team-btn py-2 rounded-xl text-xs font-cyber font-bold border border-cyan-400 bg-cyan-500/25 text-cyan-200 transition">MAVİ</button>
+                        <button type="button" data-team="red" class="team-btn py-2 rounded-xl text-xs font-cyber font-bold border border-slate-700 bg-slate-900/70 text-rose-300 transition">KIRMIZI</button>
+                        <button type="button" data-team="ffa" class="team-btn py-2 rounded-xl text-xs font-cyber font-bold border border-slate-700 bg-slate-900/70 text-amber-300 transition">HERKES TEK</button>
+                    </div>
+                </div>
+
+                <div class="space-y-2.5 pt-2">
+                    <button id="hostPartyBtn" type="button" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-cyber text-xs sm:text-sm font-black tracking-wider shadow-[0_0_24px_rgba(0,243,255,0.4)] active:scale-95 transition">
+                        PARTİ KUR (QR GÖSTER)
+                    </button>
+                    <button id="scanJoinBtn" type="button" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-fuchsia-600 to-purple-600 hover:from-fuchsia-500 hover:to-purple-500 text-white font-cyber text-xs sm:text-sm font-black tracking-wider shadow-[0_0_24px_rgba(255,0,170,0.35)] active:scale-95 transition">
+                        QR OKU / KATIL
+                    </button>
+                    <button id="soloDemoBtn" type="button" class="w-full py-3 rounded-2xl bg-slate-800/90 hover:bg-slate-700 border border-slate-600 text-slate-200 font-cyber text-xs font-bold tracking-wider active:scale-95 transition">
+                        TEK BAŞINA / DEMO BOT
+                    </button>
+                </div>
+            </div>
+
+            <!-- HOST (QR GÖSTER) GÖRÜNÜMÜ -->
+            <div id="hostView" class="hidden space-y-3 text-center">
+                <div class="bg-white p-3 rounded-2xl inline-block shadow-[0_0_30px_rgba(0,243,255,0.35)]">
+                    <div id="hostQrContainer"></div>
+                </div>
+                <div class="font-cyber text-xs text-slate-300">ODA KODU</div>
+                <div id="hostRoomCodeDisplay" class="font-cyber text-3xl font-black text-cyan-300 tracking-[0.25em] neon-cyan">----</div>
+                <div id="hostConnStatus" class="text-xs font-cyber text-amber-300 animate-pulse">Oyuncu bekleniyor...</div>
+                <div id="hostPlayerList" class="rounded-2xl bg-slate-950/80 border border-slate-800 p-2.5 max-h-28 overflow-y-auto space-y-1 text-xs text-left"></div>
+                <div class="flex gap-2">
+                    <button id="hostBackBtn" type="button" class="flex-1 py-2.5 rounded-xl bg-slate-800 text-slate-300 font-cyber text-xs font-bold">GERİ</button>
+                    <button id="hostStartGameBtn" type="button" class="flex-[1.6] py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 text-slate-950 font-cyber text-xs font-black tracking-wider">MAÇI BAŞLAT</button>
+                </div>
+            </div>
+
+            <!-- CLIENT (QR OKU / MANUEL KOD) GÖRÜNÜMÜ -->
+            <div id="joinView" class="hidden space-y-3 text-center">
+                <div class="relative w-full aspect-square max-w-[230px] mx-auto rounded-2xl overflow-hidden border-2 border-fuchsia-400 bg-black">
+                    <video id="qrVideo" class="w-full h-full object-cover" autoplay playsinline muted></video>
+                    <canvas id="qrCanvas" class="hidden"></canvas>
+                    <div class="absolute inset-6 border-2 border-cyan-400/80 rounded-xl pointer-events-none shadow-[0_0_20px_rgba(0,243,255,0.4)]"></div>
+                </div>
+                <div id="joinStatusText" class="text-xs font-cyber text-cyan-200">Host'un QR kodunu kameraya göster</div>
+
+                <div class="pt-1 border-t border-slate-800">
+                    <div class="text-[10px] font-cyber text-slate-400 mb-1.5">VEYA 4 HANELİ KODU GİR</div>
+                    <div class="flex gap-2">
+                        <input id="manualCodeInput" type="text" maxlength="4" placeholder="K7M2" class="flex-1 rounded-xl bg-slate-900 border border-slate-700 focus:border-fuchsia-400 outline-none px-3 py-2 text-center font-cyber text-lg uppercase text-white tracking-widest">
+                        <button id="manualJoinBtn" type="button" class="px-4 py-2 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-500 text-white font-cyber text-xs font-black">KODA KATIL</button>
+                    </div>
+                </div>
+                <button id="joinBackBtn" type="button" class="w-full py-2.5 rounded-xl bg-slate-800 text-slate-300 font-cyber text-xs font-bold">GERİ</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- 1. Silah Konfigürasyonları (Detaylı SVG Modelleri) ---
+        const WEAPONS = {
+            rifle: {
+                id: 'rifle', name: 'M4-CYBER', damage: 25, maxAmmo: 24, fireRateMs: 145, reloadMs: 1200,
+                laserColor: '#00f3ff', recoilClass: 'recoil-rifle',
+                svg: `<svg viewBox="0 0 380 280" class="w-full h-full drop-shadow-[0_12px_22px_rgba(0,0,0,0.85)]">
+                    <defs>
+                        <linearGradient id="metalDark" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="50%" stop-color="#1e293b"/><stop offset="100%" stop-color="#090d16"/></linearGradient>
+                        <linearGradient id="metalLite" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#64748b"/><stop offset="100%" stop-color="#1e293b"/></linearGradient>
+                    </defs>
+                    <rect x="28" y="84" width="95" height="16" rx="4" fill="url(#metalDark)" stroke="#475569" stroke-width="1.5"/>
+                    <rect x="18" y="87" width="18" height="10" rx="2" fill="#0f172a" stroke="#00f3ff" stroke-width="1.2"/>
+                    <rect x="115" y="70" width="130" height="10" rx="2" fill="#1e293b"/>
+                    <path d="M165,70 L175,42 L222,42 L230,70 Z" fill="rgba(15,23,42,0.82)" stroke="#475569" stroke-width="2"/>
+                    <rect x="181" y="47" width="35" height="18" rx="2" fill="rgba(0,243,255,0.14)" stroke="#00f3ff" stroke-width="1"/>
+                    <circle cx="198" cy="56" r="2.5" fill="#ff00aa"/>
+                    <path d="M98,80 L285,80 L300,115 L290,148 L220,148 L195,126 L108,126 Z" fill="url(#metalLite)" stroke="#0f172a" stroke-width="2"/>
+                    <rect x="122" y="96" width="76" height="12" rx="4" fill="#020617" stroke="#00f3ff" stroke-width="1.2"/>
+                    <rect x="126" y="99" width="68" height="6" rx="2" fill="#00f3ff" opacity="0.9"/>
+                    <path d="M180,145 L218,145 L202,225 L162,220 Z" fill="url(#metalDark)" stroke="#00f3ff" stroke-width="1.2"/>
+                    <rect x="182" y="160" width="18" height="36" rx="2" fill="#00f3ff" opacity="0.65"/>
+                    <path d="M250,148 L292,148 L330,272 L278,272 Z" fill="url(#metalDark)" stroke="#334155" stroke-width="2"/>
+                    <path d="M292,86 L378,96 L378,155 L292,142 Z" fill="#0f172a" stroke="#334155" stroke-width="2"/>
+                </svg>`
+            },
+            pistol: {
+                id: 'pistol', name: 'VIPER-9', damage: 20, maxAmmo: 12, fireRateMs: 110, reloadMs: 850,
+                laserColor: '#00ff88', recoilClass: 'recoil-pistol',
+                svg: `<svg viewBox="0 0 380 280" class="w-full h-full drop-shadow-[0_14px_24px_rgba(0,0,0,0.9)]">
+                    <defs>
+                        <linearGradient id="pMetal" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#64748b"/><stop offset="45%" stop-color="#1e293b"/><stop offset="100%" stop-color="#090d16"/></linearGradient>
+                        <linearGradient id="pCarbon" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e293b"/><stop offset="100%" stop-color="#020617"/></linearGradient>
+                    </defs>
+                    <path d="M84,80 L282,80 L294,118 L88,128 Z" fill="url(#pMetal)" stroke="#0f172a" stroke-width="2"/>
+                    <line x1="92" y1="84" x2="276" y2="84" stroke="rgba(255,255,255,0.28)" stroke-width="2"/>
+                    <g stroke="#0f172a" stroke-width="2.5" opacity="0.85"><line x1="226" y1="84" x2="232" y2="114"/><line x1="238" y1="84" x2="244" y2="114"/><line x1="250" y1="84" x2="256" y2="114"/></g>
+                    <rect x="114" y="92" width="102" height="9" rx="3" fill="#020617" stroke="#00ff88" stroke-width="1.2"/>
+                    <rect x="118" y="94.5" width="94" height="4" rx="1.5" fill="#00ff88" opacity="0.95"/>
+                    <rect x="56" y="92" width="32" height="19" rx="3" fill="#090d16" stroke="#00ff88" stroke-width="1.5"/>
+                    <rect x="108" y="126" width="60" height="14" rx="3" fill="url(#pCarbon)" stroke="#00ff88" stroke-width="1"/>
+                    <circle cx="109" cy="133" r="3" fill="#00ff88"/>
+                    <path d="M178,126 L268,126 L320,274 L240,274 L214,174 L174,174 Z" fill="url(#pCarbon)" stroke="#334155" stroke-width="2"/>
+                    <line x1="255" y1="155" x2="292" y2="255" stroke="#00ff88" stroke-width="2.2" opacity="0.5"/>
+                </svg>`
+            },
+            sniper: {
+                id: 'sniper', name: 'AEGIS-X', damage: 50, maxAmmo: 5, fireRateMs: 650, reloadMs: 1650,
+                laserColor: '#ff00aa', recoilClass: 'recoil-sniper',
+                svg: `<svg viewBox="0 0 380 280" class="w-full h-full drop-shadow-[0_14px_24px_rgba(0,0,0,0.9)]">
+                    <defs><linearGradient id="sMetal" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#94a3b8"/><stop offset="45%" stop-color="#334155"/><stop offset="100%" stop-color="#0b1120"/></linearGradient></defs>
+                    <rect x="4" y="76" width="178" height="10" rx="2" fill="url(#sMetal)" stroke="#ff00aa" stroke-width="1.2"/>
+                    <rect x="10" y="96" width="172" height="9" rx="2" fill="url(#sMetal)" stroke="#ff00aa" stroke-width="1.2"/>
+                    <rect x="18" y="88" width="158" height="7" rx="2" fill="#ff00aa" opacity="0.9"/>
+                    <rect x="150" y="40" width="126" height="26" rx="5" fill="#0f172a" stroke="#64748b" stroke-width="2"/>
+                    <line x1="158" y1="44" x2="268" y2="44" stroke="rgba(255,255,255,0.28)" stroke-width="1.6"/>
+                    <rect x="142" y="38" width="16" height="30" rx="3" fill="#1e293b" stroke="#ff00aa" stroke-width="1.4"/>
+                    <rect x="268" y="38" width="16" height="30" rx="3" fill="#1e293b" stroke="#00f3ff" stroke-width="1.2"/>
+                    <path d="M140,76 L310,76 L325,134 L175,134 L145,112 Z" fill="url(#sMetal)" stroke="#0f172a" stroke-width="2"/>
+                    <rect x="195" y="92" width="84" height="14" rx="4" fill="#020617" stroke="#ff00aa" stroke-width="1.5"/>
+                    <rect x="200" y="96" width="74" height="6" rx="2" fill="#ff00aa"/>
+                    <path d="M250,134 L298,134 L334,274 L282,274 Z" fill="#0f172a" stroke="#334155" stroke-width="2"/>
+                    <path d="M310,82 L380,92 L380,165 L310,142 Z" fill="#1e293b" stroke="#475569" stroke-width="2"/>
+                </svg>`
+            }
+        };
+
+        // --- 2. DOM Referansları ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const cameraFeed = document.getElementById('cameraFeed');
+        const weaponContainer = document.getElementById('weaponContainer');
+        const weaponSvgSlot = document.getElementById('weaponSvgSlot');
+        const muzzleFlash = document.getElementById('muzzleFlash');
+        const crosshair = document.getElementById('crosshair');
+        const lockBadge = document.getElementById('lockBadge');
+        const hitMarker = document.getElementById('hitMarker');
+        const damageVignette = document.getElementById('damageVignette');
+        const hitFlash = document.getElementById('hitFlash');
+        const sniperScopeOverlay = document.getElementById('sniperScopeOverlay');
+        const damageDirection = document.getElementById('damageDirection');
+        const incomingDamageText = document.getElementById('incomingDamageText');
+        const incomingDamageValue = document.getElementById('incomingDamageValue');
+        const incomingAttackerText = document.getElementById('incomingAttackerText');
+        const eliminatedOverlay = document.getElementById('eliminatedOverlay');
+        const eliminatedByText = document.getElementById('eliminatedByText');
+        const respawnTimerText = document.getElementById('respawnTimerText');
+        const aiStatusBadge = document.getElementById('aiStatusBadge');
+        const aiDot = document.getElementById('aiDot');
+        const aiStatusText = document.getElementById('aiStatusText');
+
+        // --- 3. Oyun Durumu ---
+        let width = window.innerWidth, height = window.innerHeight, dpr = Math.min(window.devicePixelRatio || 1, 2);
+        let isPlaying = false, isEliminated = false, isScoped = false, isCameraActive = false;
+        let cameraStream = null, soundEnabled = true, demoBotMode = false;
+
+        let playerName = 'Ajan', playerTeam = 'blue', roomCode = '';
+        const myLocalId = 'p_' + Math.random().toString(36).slice(2, 8);
+        let currentWeapon = WEAPONS.rifle, ammo = currentWeapon.maxAmmo, isReloading = false, lastShotTime = 0;
+        let hp = 100, shieldUntil = 0, score = 0, combo = 0;
+
+        let targets = [], lasers = [], particles = [], shockwaves = [], floatingTexts = [];
+        let gridOffset = 0, lastFrameTime = 0, botAttackTimer = 5;
+
+        // --- 4. AI İnsan Algılama (TensorFlow.js + COCO-SSD) ---
+        let cocoModel = null;
+        let detectedPeople = []; // { x, y, w, h, score }
+        let aiTimer = null;
+        let isAiDetecting = false;
+        let lockedPerson = null; // { box, isHeadshot }
+
+        function setAiBadge(text, state) {
+            aiStatusText.textContent = text;
+            aiStatusBadge.className = 'hud-glass rounded-full px-2.5 py-1 text-[9px] font-cyber font-bold flex items-center gap-1.5 ';
+            aiDot.className = 'w-1.5 h-1.5 rounded-full ';
+            if (state === 'ready') {
+                aiStatusBadge.className += 'text-emerald-300 border-emerald-400/50';
+                aiDot.className += 'bg-emerald-400';
+            } else if (state === 'error') {
+                aiStatusBadge.className += 'text-rose-300 border-rose-400/50';
+                aiDot.className += 'bg-rose-400';
+            } else {
+                aiStatusBadge.className += 'text-amber-300 border-amber-400/50';
+                aiDot.className += 'bg-amber-400 animate-pulse';
+            }
+        }
+
+        async function loadAiModel() {
+            if (cocoModel) return;
+            try {
+                if (typeof cocoSsd === 'undefined' || typeof tf === 'undefined') {
+                    setAiBadge('AI ÇEVRİMDIŞI', 'error');
+                    return;
+                }
+                setAiBadge('AI YÜKLENİYOR', 'loading');
+                cocoModel = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
+                setAiBadge('AI HAZIR', 'ready');
+            } catch (e) {
+                setAiBadge('AI HATA (SİM)', 'error');
+            }
+        }
+
+        function mapVideoBoxToScreen(bbox) {
+            const vw = cameraFeed.videoWidth || 640;
+            const vh = cameraFeed.videoHeight || 480;
+            const scale = Math.max(width / vw, height / vh);
+            const offsetX = (width - vw * scale) / 2;
+            const offsetY = (height - vh * scale) / 2;
+            return {
+                x: bbox[0] * scale + offsetX,
+                y: bbox[1] * scale + offsetY,
+                w: bbox[2] * scale,
+                h: bbox[3] * scale
+            };
+        }
+
+        function startAiDetectionLoop() {
+            if (aiTimer) clearInterval(aiTimer);
+            aiTimer = setInterval(async () => {
+                if (!isPlaying || !isCameraActive || !cocoModel || isAiDetecting || demoBotMode) {
+                    if (!isCameraActive || demoBotMode) detectedPeople = [];
+                    return;
+                }
+                if (cameraFeed.readyState < 2) return;
+                isAiDetecting = true;
+                try {
+                    const preds = await cocoModel.detect(cameraFeed, 6, 0.42);
+                    detectedPeople = preds
+                        .filter(p => p.class === 'person' && p.score >= 0.42)
+                        .map(p => ({ ...mapVideoBoxToScreen(p.bbox), score: p.score }));
+                } catch (e) {
+                    // Kare okuma hatası görmezden gelinir
+                } finally {
+                    isAiDetecting = false;
+                }
+            }, 200);
+        }
+
+        function updateCrosshairLock() {
+            const cx = width / 2, cy = height / 2;
+            lockedPerson = null;
+            for (const p of detectedPeople) {
+                const pad = 10;
+                if (cx >= p.x - pad && cx <= p.x + p.w + pad && cy >= p.y - pad && cy <= p.y + p.h + pad) {
+                    const isHeadshot = cy <= p.y + p.h * 0.25;
+                    lockedPerson = { box: p, isHeadshot };
+                    break;
+                }
+            }
+            crosshair.classList.remove('locked', 'locked-head');
+            if (lockedPerson && isPlaying && !demoBotMode) {
+                crosshair.classList.add(lockedPerson.isHeadshot ? 'locked-head' : 'locked');
+                lockBadge.textContent = lockedPerson.isHeadshot ? 'KAFA KİLİDİ! (2X)' : 'HEDEF KİLİTLENDİ';
+                lockBadge.className = `absolute -bottom-6 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 rounded text-white font-cyber text-[9px] font-bold tracking-wider ${lockedPerson.isHeadshot ? 'bg-emerald-500/95 shadow-[0_0_12px_rgba(0,255,136,0.9)]' : 'bg-rose-600/95 shadow-[0_0_12px_rgba(255,30,86,0.9)]'}`;
+                lockBadge.classList.remove('hidden');
+            } else {
+                lockBadge.classList.add('hidden');
+            }
+        }
+
+        // --- 5. PeerJS (WebRTC P2P) Multiplayer + QR ---
+        let peer = null, isHost = false;
+        let hostConns = [], clientConn = null;
+        let playersList = [];
+        let qrStream = null, qrScanTimer = null;
+
+        function genRoomCode() {
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+            let code = '';
+            for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+            return code;
+        }
+
+        function broadcastFromHost(msg) {
+            hostConns.forEach(c => { if (c.open) c.send(msg); });
+        }
+
+        function sendNet(msg) {
+            if (isHost) {
+                broadcastFromHost(msg);
+                handleNetMessage(msg, myLocalId);
+            } else if (clientConn && clientConn.open) {
+                clientConn.send(msg);
+            }
+        }
+
+        function renderHostPlayerList() {
+            const el = document.getElementById('hostPlayerList');
+            el.innerHTML = playersList.map(p => `
+                <div class="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800">
+                    <span class="font-semibold text-white">${p.name}</span>
+                    <span class="text-[10px] font-cyber ${p.team === 'red' ? 'text-rose-400' : p.team === 'ffa' ? 'text-amber-300' : 'text-cyan-300'}">${(p.team || 'blue').toUpperCase()}</span>
+                </div>
+            `).join('');
+        }
+
+        function handleNetMessage(msg, fromId) {
+            if (!msg || !msg.type) return;
+            if (msg.type === 'JOIN' && isHost) {
+                if (!playersList.find(p => p.id === msg.player.id)) playersList.push(msg.player);
+                document.getElementById('hostConnStatus').textContent = `Bağlandı: ${msg.player.name}!`;
+                document.getElementById('hostConnStatus').className = 'text-xs font-cyber text-emerald-400';
+                renderHostPlayerList();
+                broadcastFromHost({ type: 'PLAYER_LIST', players: playersList });
+                pushKillFeed(`${msg.player.name} partiye katıldı!`, 'text-emerald-300');
+            } else if (msg.type === 'PLAYER_LIST') {
+                playersList = msg.players || [];
+                updateHud();
+            } else if (msg.type === 'START_GAME') {
+                startGameLoop(false);
+            } else if (msg.type === 'HIT') {
+                if (isHost) broadcastFromHost(msg);
+                if (msg.shooterId !== myLocalId) {
+                    takeDamage(msg.damage || 25, !!msg.isCrit, msg.shooterName || 'Rakip');
+                }
+            } else if (msg.type === 'ELIMINATED') {
+                if (isHost) broadcastFromHost(msg);
+                pushKillFeed(`${msg.shooterName} → ${msg.victimName}'i eledi!`, 'text-fuchsia-300');
+            }
+        }
+
+        function startHostParty() {
+            playerName = document.getElementById('playerNameInput').value.trim() || 'Ajan';
+            roomCode = genRoomCode();
+            isHost = true; demoBotMode = false;
+            playersList = [{ id: myLocalId, name: playerName, team: playerTeam, score: 0, hp: 100 }];
+
+            document.getElementById('lobbyMainView').classList.add('hidden');
+            document.getElementById('hostView').classList.remove('hidden');
+            document.getElementById('hostRoomCodeDisplay').textContent = roomCode;
+            renderHostPlayerList();
+
+            const qrEl = document.getElementById('hostQrContainer');
+            qrEl.innerHTML = '';
+            try {
+                if (typeof QRCode !== 'undefined') {
+                    new QRCode(qrEl, { text: roomCode, width: 170, height: 170, colorDark: '#03050e', colorLight: '#ffffff' });
+                } else {
+                    qrEl.innerHTML = `<div class="p-4 text-slate-900 font-cyber text-xs">QR kütüphanesi yüklenemedi.<br/>Kodu paylaş: <b>${roomCode}</b></div>`;
+                }
+            } catch (e) {}
+
+            try {
+                if (typeof Peer === 'undefined') {
+                    document.getElementById('hostConnStatus').textContent = 'PeerJS yüklenemedi! İnternet bağlantını kontrol et.';
+                    return;
+                }
+                if (peer) peer.destroy();
+                peer = new Peer('lightwars-' + roomCode);
+                peer.on('open', () => { document.getElementById('hostConnStatus').textContent = 'Oyuncu bekleniyor...'; });
+                peer.on('connection', (conn) => {
+                    hostConns.push(conn);
+                    conn.on('data', (data) => handleNetMessage(data, conn.peer));
+                    conn.on('close', () => { hostConns = hostConns.filter(c => c !== conn); });
+                });
+                peer.on('error', () => { document.getElementById('hostConnStatus').textContent = 'Bağlantı hatası! Tekrar dene.'; });
+            } catch (e) {
+                document.getElementById('hostConnStatus').textContent = 'Ağ başlatılamadı.';
+            }
+        }
+
+        function connectToHost(code) {
+            const clean = (code || '').trim().toUpperCase().replace('LIGHTWARS-', '');
+            if (clean.length < 4) return;
+            roomCode = clean.slice(0, 4);
+            playerName = document.getElementById('playerNameInput').value.trim() || 'Ajan';
+            isHost = false; demoBotMode = false;
+            stopQrScanner();
+
+            document.getElementById('joinStatusText').textContent = `${roomCode} odasına bağlanılıyor...`;
+            try {
+                if (typeof Peer === 'undefined') {
+                    document.getElementById('joinStatusText').textContent = 'PeerJS yüklenemedi!';
+                    return;
+                }
+                if (peer) peer.destroy();
+                peer = new Peer();
+                peer.on('open', () => {
+                    clientConn = peer.connect('lightwars-' + roomCode);
+                    clientConn.on('open', () => {
+                        document.getElementById('joinStatusText').textContent = `Bağlandı! Host maçı başlatacak...`;
+                        clientConn.send({ type: 'JOIN', player: { id: myLocalId, name: playerName, team: playerTeam, score: 0, hp: 100 } });
+                    });
+                    clientConn.on('data', (data) => handleNetMessage(data, 'host'));
+                    clientConn.on('error', () => { document.getElementById('joinStatusText').textContent = 'Oda bulunamadı!'; });
+                });
+            } catch (e) {
+                document.getElementById('joinStatusText').textContent = 'Bağlantı kurulamadı.';
+            }
+        }
+
+        async function startQrScanner() {
+            document.getElementById('lobbyMainView').classList.add('hidden');
+            document.getElementById('joinView').classList.remove('hidden');
+            const video = document.getElementById('qrVideo');
+            const qrCanvas = document.getElementById('qrCanvas');
+            const qrCtx = qrCanvas.getContext('2d');
+            try {
+                qrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+                video.srcObject = qrStream;
+                qrScanTimer = setInterval(() => {
+                    if (typeof jsQR === 'undefined') return;
+                    if (video.readyState === video.HAVE_ENOUGH_DATA) {
+                        qrCanvas.width = video.videoWidth; qrCanvas.height = video.videoHeight;
+                        qrCtx.drawImage(video, 0, 0, qrCanvas.width, qrCanvas.height);
+                        const imgData = qrCtx.getImageData(0, 0, qrCanvas.width, qrCanvas.height);
+                        const code = jsQR(imgData.data, imgData.width, imgData.height, { inversionAttempts: 'dontInvert' });
+                        if (code && code.data) connectToHost(code.data);
+                    }
+                }, 220);
+            } catch (e) {
+                document.getElementById('joinStatusText').textContent = 'Kamera açılamadı, 4 haneli kodu gir.';
+            }
+        }
+
+        function stopQrScanner() {
+            if (qrScanTimer) { clearInterval(qrScanTimer); qrScanTimer = null; }
+            if (qrStream) { qrStream.getTracks().forEach(t => t.stop()); qrStream = null; }
+        }
+
+        // --- 6. Web Audio API Prosedürel Ses Motoru ---
+        let audioCtx = null;
+        function initAudio() {
+            if (!audioCtx) { const AC = window.AudioContext || window.webkitAudioContext; if (AC) audioCtx = new AC(); }
+            if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        }
+        function playWeaponShot(type) {
+            if (!soundEnabled || !audioCtx) return;
+            try {
+                const now = audioCtx.currentTime, osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+                if (type === 'sniper') { osc.type = 'sawtooth'; osc.frequency.setValueAtTime(1100, now); osc.frequency.exponentialRampToValueAtTime(55, now + 0.32); gain.gain.setValueAtTime(0.24, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34); }
+                else if (type === 'pistol') { osc.type = 'triangle'; osc.frequency.setValueAtTime(840, now); osc.frequency.exponentialRampToValueAtTime(190, now + 0.11); gain.gain.setValueAtTime(0.16, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12); }
+                else { osc.type = 'sawtooth'; osc.frequency.setValueAtTime(760, now); osc.frequency.exponentialRampToValueAtTime(135, now + 0.13); gain.gain.setValueAtTime(0.16, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14); }
+                osc.connect(gain); gain.connect(audioCtx.destination); osc.start(now); osc.stop(now + 0.36);
+            } catch (e) {}
+        }
+        function playHitConfirm(isCrit = false) {
+            if (!soundEnabled || !audioCtx) return;
+            try {
+                const now = audioCtx.currentTime, osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+                osc.type = 'sine'; osc.frequency.setValueAtTime(isCrit ? 1480 : 1020, now); osc.frequency.exponentialRampToValueAtTime(isCrit ? 2200 : 1400, now + 0.08);
+                gain.gain.setValueAtTime(0.2, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+                osc.connect(gain); gain.connect(audioCtx.destination); osc.start(now); osc.stop(now + 0.11);
+            } catch (e) {}
+        }
+        function playMissClick() {
+            if (!soundEnabled || !audioCtx) return;
+            try {
+                const now = audioCtx.currentTime, osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+                osc.type = 'square'; osc.frequency.setValueAtTime(190, now); osc.frequency.exponentialRampToValueAtTime(95, now + 0.07);
+                gain.gain.setValueAtTime(0.08, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+                osc.connect(gain); gain.connect(audioCtx.destination); osc.start(now); osc.stop(now + 0.09);
+            } catch (e) {}
+        }
+        function playReloadAudio() {
+            if (!soundEnabled || !audioCtx) return;
+            try {
+                const now = audioCtx.currentTime, osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+                osc.type = 'sine'; osc.frequency.setValueAtTime(260, now); osc.frequency.linearRampToValueAtTime(880, now + 0.25);
+                gain.gain.setValueAtTime(0.12, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.27);
+                osc.connect(gain); gain.connect(audioCtx.destination); osc.start(now); osc.stop(now + 0.28);
+            } catch (e) {}
+        }
+        function playDamageAudio() {
+            if (!soundEnabled || !audioCtx) return;
+            try {
+                const now = audioCtx.currentTime, osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+                osc.type = 'square'; osc.frequency.setValueAtTime(160, now); osc.frequency.exponentialRampToValueAtTime(60, now + 0.18);
+                gain.gain.setValueAtTime(0.22, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+                osc.connect(gain); gain.connect(audioCtx.destination); osc.start(now); osc.stop(now + 0.21);
+            } catch (e) {}
+        }
+
+        // --- 7. Canvas & Kamera ---
+        function resize() {
+            width = window.innerWidth; height = window.innerHeight; dpr = Math.min(window.devicePixelRatio || 1, 2);
+            canvas.width = Math.floor(width * dpr); canvas.height = Math.floor(height * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+        window.addEventListener('resize', resize);
+
+        async function toggleCamera(forceEnable = false) {
+            if (isCameraActive && !forceEnable) {
+                if (cameraStream) cameraStream.getTracks().forEach(t => t.stop());
+                cameraStream = null; cameraFeed.style.display = 'none'; isCameraActive = false; detectedPeople = [];
+                document.getElementById('camToggleText').textContent = 'SİM'; return;
+            }
+            if (!navigator.mediaDevices?.getUserMedia) {
+                document.getElementById('camToggleText').textContent = 'SİM';
+                return;
+            }
+            try {
+                cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+                cameraFeed.srcObject = cameraStream; cameraFeed.style.display = 'block'; isCameraActive = true;
+                document.getElementById('camToggleText').textContent = 'AR ON';
+            } catch (e) {
+                isCameraActive = false; document.getElementById('camToggleText').textContent = 'SİM';
+            }
+        }
+
+        function toggleScope(forceState) {
+            isScoped = currentWeapon.id === 'sniper' ? (typeof forceState === 'boolean' ? forceState : !isScoped) : false;
+            sniperScopeOverlay.classList.toggle('hidden', !isScoped);
+            crosshair.classList.toggle('hidden', isScoped || !isPlaying);
+        }
+
+        function spawnShellCasing() {
+            const shell = document.createElement('div');
+            shell.className = 'shell-casing';
+            shell.style.right = `${Math.min(180, width * 0.28)}px`;
+            shell.style.bottom = `${Math.min(160, height * 0.26)}px`;
+            document.body.appendChild(shell);
+            setTimeout(() => shell.remove(), 600);
+        }
+
+        function selectWeapon(key) {
+            if (!WEAPONS[key] || isReloading) return;
+            currentWeapon = WEAPONS[key]; ammo = currentWeapon.maxAmmo;
+            weaponSvgSlot.innerHTML = currentWeapon.svg; toggleScope(false);
+            document.getElementById('scopeBtn').classList.toggle('hidden', key !== 'sniper');
+            document.querySelectorAll('.weapon-pill').forEach(btn => {
+                const active = btn.dataset.weapon === key;
+                btn.classList.toggle('border-cyan-400', active);
+                btn.classList.toggle('text-cyan-300', active);
+                btn.classList.toggle('text-slate-300', !active);
+            });
+            updateHud();
+        }
+
+        function startReload() {
+            if (isReloading || ammo === currentWeapon.maxAmmo) return;
+            isReloading = true; playReloadAudio(); weaponContainer.classList.add('reloading'); updateHud();
+            setTimeout(() => { ammo = currentWeapon.maxAmmo; isReloading = false; weaponContainer.classList.remove('reloading'); updateHud(); }, currentWeapon.reloadMs);
+        }
+
+        function pushKillFeed(text, colorClass = 'text-cyan-200') {
+            const feed = document.getElementById('killFeed');
+            const item = document.createElement('div');
+            item.className = `hud-glass rounded-lg px-2.5 py-1 text-[10px] sm:text-xs font-semibold ${colorClass} transition-all duration-300`;
+            item.textContent = text;
+            feed.prepend(item);
+            while (feed.children.length > 4) feed.lastChild.remove();
+            setTimeout(() => { item.style.opacity = '0'; setTimeout(() => item.remove(), 300); }, 4200);
+        }
+
+        function updateHud() {
+            document.getElementById('hudPlayerName').textContent = playerName;
+            document.getElementById('hudRoomLabel').textContent = roomCode || 'DEMO';
+            const teamBadge = document.getElementById('hudTeamBadge');
+            teamBadge.textContent = playerTeam === 'red' ? 'KIRMIZI' : playerTeam === 'ffa' ? 'TEK' : 'MAVİ';
+            teamBadge.className = playerTeam === 'red' ? 'text-[9px] font-cyber px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-300' : playerTeam === 'ffa' ? 'text-[9px] font-cyber px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-300' : 'text-[9px] font-cyber px-1.5 py-0.5 rounded bg-cyan-500/25 text-cyan-300';
+
+            document.getElementById('hpBar').style.width = `${Math.max(0, hp)}%`;
+            setTimeout(() => { document.getElementById('hpTrailBar').style.width = `${Math.max(0, hp)}%`; }, 180);
+            document.getElementById('hpText').textContent = `${Math.max(0, hp)} HP`;
+            document.getElementById('hudScore').textContent = score;
+            document.getElementById('hudCombo').textContent = combo >= 2 ? `KOMBO x${combo}` : '';
+            document.getElementById('shieldIndicator').classList.toggle('hidden', Date.now() > shieldUntil);
+            document.getElementById('weaponNameHud').textContent = isReloading ? 'ŞARJ OLUYOR...' : currentWeapon.name;
+            document.getElementById('ammoHud').textContent = `${ammo} / ${currentWeapon.maxAmmo}`;
+            document.getElementById('ammoBar').style.width = `${(ammo / currentWeapon.maxAmmo) * 100}%`;
+
+            const lb = document.getElementById('miniLeaderboard');
+            const list = playersList.length ? [...playersList] : [{ name: playerName, score }];
+            list.sort((a, b) => (b.score || 0) - (a.score || 0));
+            lb.innerHTML = list.slice(0, 4).map((p, i) => `<div class="flex items-center justify-between gap-2 ${i === 0 ? 'text-cyan-300 font-bold' : 'text-slate-300'}"><span class="truncate">${i + 1}. ${p.name}</span><span class="font-cyber">${p.score || 0}</span></div>`).join('');
+        }
+
+        function takeDamage(amount, isCrit = false, attackerName = 'Rakip') {
+            if (Date.now() < shieldUntil || !isPlaying || isEliminated) return;
+            hp = Math.max(0, hp - amount);
+            playDamageAudio();
+            if (navigator.vibrate) navigator.vibrate(160);
+
+            damageVignette.style.opacity = '1';
+            document.body.classList.remove('shake'); void document.body.offsetWidth; document.body.classList.add('shake');
+            setTimeout(() => damageVignette.style.opacity = '0', 220);
+
+            const angle = Math.floor(Math.random() * 360);
+            damageDirection.style.transform = `translate(-50%, -50%) rotate(${angle}deg)`;
+            damageDirection.style.opacity = '1';
+            setTimeout(() => damageDirection.style.opacity = '0', 550);
+
+            incomingDamageValue.textContent = isCrit ? `-${amount} KRİTİK!` : `-${amount}`;
+            incomingAttackerText.textContent = `${attackerName} → Seni vurdu!`;
+            incomingDamageText.classList.add('show');
+            setTimeout(() => incomingDamageText.classList.remove('show'), 750);
+
+            pushKillFeed(`${attackerName} → Seni vurdu! (-${amount})`, 'text-rose-300');
+
+            if (hp <= 0) {
+                isEliminated = true; toggleScope(false);
+                eliminatedByText.textContent = `Vuran: ${attackerName}`;
+                eliminatedOverlay.classList.remove('hidden');
+                sendNet({ type: 'ELIMINATED', shooterName: attackerName, victimName: playerName });
+                let left = 4; respawnTimerText.textContent = left;
+                const timer = setInterval(() => {
+                    left--;
+                    if (left > 0) respawnTimerText.textContent = left;
+                    else { clearInterval(timer); eliminatedOverlay.classList.add('hidden'); isEliminated = false; hp = 100; shieldUntil = Date.now() + 3000; updateHud(); }
+                }, 1000);
+            }
+            updateHud();
+        }
+
+        function spawnBotTarget() {
+            const botNames = ['Efe-BOT', 'Deniz-BOT', 'Kaan-BOT', 'Zeynep-BOT', 'Nova-AI'];
+            const name = botNames[Math.floor(Math.random() * botNames.length)];
+            targets.push({
+                id: 'bot_' + Math.random().toString(36).slice(2, 7), name, hp: 100, maxHp: 100,
+                x: 65 + Math.random() * Math.max(50, width - 130), y: 135 + Math.random() * Math.max(50, height - 300),
+                vx: (Math.random() > 0.5 ? 1 : -1) * (50 + Math.random() * 75), vy: (Math.random() > 0.5 ? 1 : -1) * (25 + Math.random() * 45),
+                radius: 30 + Math.random() * 14, color: Math.random() > 0.45 ? '#ff2d55' : '#ff9f1c'
+            });
+        }
+
+        // --- 8. Ateş Etme & Sıkı Vuruş Doğrulama ---
+        function fireAt(targetX, targetY) {
+            if (!isPlaying || isReloading || isEliminated) return;
+            initAudio();
+            const now = Date.now();
+            if (now - lastShotTime < currentWeapon.fireRateMs) return;
+            if (ammo <= 0) { startReload(); return; }
+
+            lastShotTime = now; ammo--;
+            playWeaponShot(currentWeapon.id); spawnShellCasing();
+            weaponContainer.classList.remove('recoil-rifle', 'recoil-pistol', 'recoil-sniper');
+            void weaponContainer.offsetWidth;
+            weaponContainer.classList.add(currentWeapon.recoilClass);
+            muzzleFlash.classList.add('active'); crosshair.classList.add('expand');
+            setTimeout(() => { weaponContainer.classList.remove(currentWeapon.recoilClass); muzzleFlash.classList.remove('active'); crosshair.classList.remove('expand'); }, 85);
+
+            const muzzleX = width - Math.min(310, width * 0.65), muzzleY = height - Math.min(180, height * 0.3);
+            lasers.push({ x1: muzzleX, y1: muzzleY, x2: targetX, y2: targetY, life: 0.16, maxLife: 0.16, color: currentWeapon.laserColor });
+
+            // A) Çok Oyunculu / Gerçek Kamera AR Modu: SADECE nişangâh insan üzerindeyse vur!
+            if (!demoBotMode) {
+                if (lockedPerson) {
+                    const isCrit = lockedPerson.isHeadshot;
+                    const dmg = isCrit ? currentWeapon.damage * 2 : currentWeapon.damage;
+                    playHitConfirm(isCrit);
+                    if (navigator.vibrate) navigator.vibrate(isCrit ? [60, 30, 60] : 40);
+                    ['hm1','hm2','hm3','hm4'].forEach(id => document.getElementById(id).setAttribute('stroke', isCrit ? '#00ff88' : '#ff1e56'));
+                    hitMarker.classList.add('show'); setTimeout(() => hitMarker.classList.remove('show'), 120);
+                    shockwaves.push({ x: width / 2, y: height / 2, r: 8, maxR: 72, life: 0.28, color: isCrit ? '#00ff88' : '#ff1e56' });
+                    for (let k = 0; k < 18; k++) { const a = Math.random() * Math.PI * 2, sp = 90 + Math.random() * 240; particles.push({ x: width / 2, y: height / 2, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.45, color: isCrit ? '#00ff88' : currentWeapon.laserColor }); }
+                    floatingTexts.push({ x: width / 2, y: height / 2 - 24, text: isCrit ? `-${dmg} KRİTİK!` : `-${dmg} İSABET`, color: isCrit ? '#00ff88' : '#ff2d55', life: 0.85 });
+                    score += isCrit ? dmg * 3 : dmg * 2; combo++;
+                    sendNet({ type: 'HIT', shooterId: myLocalId, shooterName: playerName, damage: dmg, isCrit });
+                } else {
+                    // BOŞA ATEŞ: Rakibe HASAR GÖNDERİLMEZ!
+                    combo = 0;
+                    playMissClick();
+                    floatingTexts.push({ x: width / 2, y: height / 2 - 20, text: 'ISKA (HEDEF YOK)', color: '#94a3b8', life: 0.7 });
+                }
+                updateHud();
+                if (ammo === 0) startReload();
+                return;
+            }
+
+            // B) Tek Başına / Demo Bot Modu: Sanal neon hedefleri vur
+            let hitTarget = null;
+            for (let i = targets.length - 1; i >= 0; i--) {
+                const t = targets[i], dist = Math.hypot(targetX - t.x, targetY - t.y);
+                if (dist <= t.radius + 18) { hitTarget = { t, idx: i, isCrit: dist <= t.radius * 0.45 }; break; }
+            }
+            if (hitTarget) {
+                const { t, idx, isCrit } = hitTarget, dmg = isCrit ? currentWeapon.damage * 2 : currentWeapon.damage;
+                t.hp -= dmg; combo++; playHitConfirm(isCrit);
+                ['hm1','hm2','hm3','hm4'].forEach(id => document.getElementById(id).setAttribute('stroke', isCrit ? '#ff0055' : '#ffffff'));
+                hitMarker.classList.add('show'); setTimeout(() => hitMarker.classList.remove('show'), 110);
+                shockwaves.push({ x: t.x, y: t.y, r: 8, maxR: t.radius * 2.1, life: 0.28, color: currentWeapon.laserColor });
+                for (let k = 0; k < 18; k++) { const a = Math.random() * Math.PI * 2, sp = 90 + Math.random() * 240; particles.push({ x: t.x, y: t.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.45, color: isCrit ? '#ff0055' : currentWeapon.laserColor }); }
+                floatingTexts.push({ x: t.x, y: t.y - 16, text: isCrit ? `-${dmg} KRİTİK!` : `-${dmg}`, color: isCrit ? '#ff2d55' : '#00f3ff', life: 0.75 });
+                score += isCrit ? dmg * 3 : dmg * 2;
+                if (t.hp <= 0) {
+                    targets.splice(idx, 1); score += 150; pushKillFeed(`${playerName} → ${t.name}'i vurdu!`, 'text-emerald-300');
+                    hitFlash.style.backgroundColor = 'rgba(0,255,136,0.22)'; hitFlash.style.opacity = '1'; setTimeout(() => hitFlash.style.opacity = '0', 100);
+                }
+            } else {
+                combo = 0;
+                for (let k = 0; k < 7; k++) { const a = Math.random() * Math.PI * 2, sp = 50 + Math.random() * 120; particles.push({ x: targetX, y: targetY, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.25, color: currentWeapon.laserColor }); }
+            }
+            updateHud();
+            if (ammo === 0) startReload();
+        }
+
+        // --- 9. Çizim Döngüsü ---
+        function drawSimulationGrid(dt) {
+            const bg = ctx.createLinearGradient(0, 0, 0, height);
+            bg.addColorStop(0, '#02040d'); bg.addColorStop(0.55, '#070b22'); bg.addColorStop(1, '#14052b');
+            ctx.fillStyle = bg; ctx.fillRect(0, 0, width, height);
+            const horizon = height * 0.45; gridOffset = (gridOffset + dt * 1.1) % 1;
+            ctx.strokeStyle = 'rgba(0, 243, 255, 0.2)'; ctx.lineWidth = 1.2;
+            for (let i = 0; i < 13; i++) { const t = (i + gridOffset) / 13, y = horizon + Math.pow(t, 2.2) * (height - horizon); ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke(); }
+            ctx.strokeStyle = 'rgba(255, 0, 170, 0.2)';
+            for (let i = -8; i <= 8; i++) { ctx.beginPath(); ctx.moveTo(width / 2 + i * 24, horizon); ctx.lineTo(width / 2 + i * width * 0.16, height); ctx.stroke(); }
+        }
+
+        function drawDetectedPeopleBoxes() {
+            for (const p of detectedPeople) {
+                const isLocked = lockedPerson && lockedPerson.box === p;
+                const col = isLocked ? (lockedPerson.isHeadshot ? '#00ff88' : '#ff1e56') : '#00f3ff';
+                const len = Math.min(24, p.w * 0.22, p.h * 0.22);
+
+                ctx.save();
+                ctx.strokeStyle = col;
+                ctx.lineWidth = isLocked ? 3 : 2;
+                ctx.shadowBlur = isLocked ? 14 : 6;
+                ctx.shadowColor = col;
+
+                // Taktik köşe braketleri
+                ctx.beginPath();
+                ctx.moveTo(p.x, p.y + len); ctx.lineTo(p.x, p.y); ctx.lineTo(p.x + len, p.y);
+                ctx.moveTo(p.x + p.w - len, p.y); ctx.lineTo(p.x + p.w, p.y); ctx.lineTo(p.x + p.w, p.y + len);
+                ctx.moveTo(p.x, p.y + p.h - len); ctx.lineTo(p.x, p.y + p.h); ctx.lineTo(p.x + len, p.y + p.h);
+                ctx.moveTo(p.x + p.w - len, p.y + p.h); ctx.lineTo(p.x + p.w, p.y + p.h); ctx.lineTo(p.x + p.w, p.y + p.h - len);
+                ctx.stroke();
+
+                // Üst %25 KAFA / KRİTİK bölgesi çizgisi
+                const headY = p.y + p.h * 0.25;
+                ctx.setLineDash([5, 5]);
+                ctx.lineWidth = 1.2;
+                ctx.beginPath(); ctx.moveTo(p.x, headY); ctx.lineTo(p.x + p.w, headY); ctx.stroke();
+                ctx.setLineDash([]);
+
+                // Güven oranı etiketi
+                ctx.shadowBlur = 0;
+                ctx.fillStyle = col;
+                ctx.font = 'bold 10px Orbitron, sans-serif';
+                ctx.fillText(`HEDEF %${Math.round(p.score * 100)}`, p.x + 4, Math.max(14, p.y - 6));
+                ctx.restore();
+            }
+        }
+
+        function loop(ts) {
+            if (!lastFrameTime) lastFrameTime = ts;
+            const dt = Math.min((ts - lastFrameTime) / 1000, 0.05); lastFrameTime = ts;
+            if (isCameraActive) ctx.clearRect(0, 0, width, height); else drawSimulationGrid(dt);
+
+            if (isPlaying) {
+                if (!demoBotMode) {
+                    updateCrosshairLock();
+                    drawDetectedPeopleBoxes();
+                } else {
+                    if (targets.length < 3) spawnBotTarget();
+                    if (targets.length > 0) { botAttackTimer -= dt; if (botAttackTimer <= 0) { botAttackTimer = 5 + Math.random() * 4; takeDamage(25, false, targets[0].name); } }
+                    for (const t of targets) {
+                        t.x += t.vx * dt; t.y += t.vy * dt;
+                        if (t.x - t.radius < 20 || t.x + t.radius > width - 20) t.vx *= -1;
+                        if (t.y - t.radius < 120 || t.y + t.radius > height - 180) t.vy *= -1;
+                        ctx.save(); ctx.translate(t.x, t.y); ctx.shadowBlur = 16; ctx.shadowColor = t.color;
+                        ctx.strokeStyle = t.color; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, t.radius, 0, Math.PI * 2); ctx.stroke();
+                        ctx.fillStyle = t.color + '33'; ctx.beginPath(); ctx.arc(0, 0, t.radius * 0.72, 0, Math.PI * 2); ctx.fill();
+                        ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(0, 0, t.radius * 0.24, 0, Math.PI * 2); ctx.fill();
+                        ctx.shadowBlur = 0; ctx.font = 'bold 11px Orbitron, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
+                        ctx.fillText(t.name, 0, -t.radius - 10);
+                        ctx.fillStyle = '#0f172a'; ctx.fillRect(-24, -t.radius - 7, 48, 4);
+                        ctx.fillStyle = t.color; ctx.fillRect(-24, -t.radius - 7, 48 * Math.max(0, t.hp / t.maxHp), 4);
+                        ctx.restore();
+                    }
+                }
+            }
+            for (let i = lasers.length - 1; i >= 0; i--) {
+                const l = lasers[i]; l.life -= dt; if (l.life <= 0) { lasers.splice(i, 1); continue; }
+                const r = l.life / l.maxLife; ctx.save(); ctx.strokeStyle = l.color; ctx.lineWidth = 8 * r; ctx.shadowBlur = 20; ctx.shadowColor = l.color;
+                ctx.beginPath(); ctx.moveTo(l.x1, l.y1); ctx.lineTo(l.x2, l.y2); ctx.stroke();
+                ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5 * r; ctx.beginPath(); ctx.moveTo(l.x1, l.y1); ctx.lineTo(l.x2, l.y2); ctx.stroke(); ctx.restore();
+            }
+            for (let i = shockwaves.length - 1; i >= 0; i--) {
+                const s = shockwaves[i]; s.life -= dt; if (s.life <= 0) { shockwaves.splice(i, 1); continue; }
+                s.r += (s.maxR - s.r) * dt * 11; ctx.save(); ctx.globalAlpha = s.life / 0.28; ctx.strokeStyle = s.color; ctx.lineWidth = 3;
+                ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+            }
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i]; p.life -= dt; if (p.life <= 0) { particles.splice(i, 1); continue; }
+                p.x += p.vx * dt; p.y += p.vy * dt; ctx.save(); ctx.globalAlpha = Math.max(0, p.life / 0.45); ctx.fillStyle = p.color;
+                ctx.beginPath(); ctx.arc(p.x, p.y, 2.8, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+            }
+            for (let i = floatingTexts.length - 1; i >= 0; i--) {
+                const f = floatingTexts[i]; f.life -= dt; if (f.life <= 0) { floatingTexts.splice(i, 1); continue; }
+                f.y -= 55 * dt; ctx.save(); ctx.globalAlpha = Math.max(0, f.life / 0.85); ctx.font = '900 17px Orbitron, sans-serif'; ctx.textAlign = 'center';
+                ctx.fillStyle = f.color; ctx.shadowBlur = 10; ctx.shadowColor = f.color; ctx.fillText(f.text, f.x, f.y); ctx.restore();
+            }
+            requestAnimationFrame(loop);
+        }
+
+        async function startGameLoop(isDemo) {
+            initAudio(); stopQrScanner(); demoBotMode = isDemo;
+            playerName = document.getElementById('playerNameInput').value.trim() || 'Ajan';
+            await toggleCamera(true);
+            hp = 100; score = 0; combo = 0; targets = []; detectedPeople = []; isEliminated = false;
+            selectWeapon('rifle');
+            document.getElementById('lobbyOverlay').classList.add('hidden');
+            document.getElementById('hudTop').classList.remove('hidden');
+            document.getElementById('hudBottom').classList.remove('hidden');
+            document.getElementById('miniLeaderboard').classList.remove('hidden');
+            crosshair.classList.remove('hidden'); weaponContainer.classList.remove('hidden');
+            isPlaying = true; updateHud();
+            if (!isDemo) { loadAiModel(); startAiDetectionLoop(); }
+        }
+
+        // --- 10. UI Olay Dinleyicileri ---
+        document.querySelectorAll('.team-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                playerTeam = btn.dataset.team;
+                document.querySelectorAll('.team-btn').forEach(b => {
+                    b.classList.remove('border-cyan-400', 'bg-cyan-500/25', 'border-rose-400', 'bg-rose-500/25', 'border-amber-400', 'bg-amber-500/25');
+                    b.classList.add('border-slate-700', 'bg-slate-900/70');
+                });
+                if (playerTeam === 'blue') btn.classList.add('border-cyan-400', 'bg-cyan-500/25');
+                if (playerTeam === 'red') btn.classList.add('border-rose-400', 'bg-rose-500/25');
+                if (playerTeam === 'ffa') btn.classList.add('border-amber-400', 'bg-amber-500/25');
+            });
+        });
+
+        document.getElementById('hostPartyBtn').addEventListener('click', startHostParty);
+        document.getElementById('scanJoinBtn').addEventListener('click', startQrScanner);
+        document.getElementById('soloDemoBtn').addEventListener('click', () => { roomCode = 'DEMO'; startGameLoop(true); });
+        document.getElementById('hostStartGameBtn').addEventListener('click', () => { broadcastFromHost({ type: 'START_GAME' }); startGameLoop(false); });
+        document.getElementById('manualJoinBtn').addEventListener('click', () => connectToHost(document.getElementById('manualCodeInput').value));
+
+        document.getElementById('hostBackBtn').addEventListener('click', () => {
+            if (peer) peer.destroy(); document.getElementById('hostView').classList.add('hidden'); document.getElementById('lobbyMainView').classList.remove('hidden');
+        });
+        document.getElementById('joinBackBtn').addEventListener('click', () => {
+            stopQrScanner(); document.getElementById('joinView').classList.add('hidden'); document.getElementById('lobbyMainView').classList.remove('hidden');
+        });
+
+        document.getElementById('exitLobbyBtn').addEventListener('click', () => {
+            isPlaying = false; toggleScope(false); if (aiTimer) clearInterval(aiTimer);
+            document.getElementById('lobbyOverlay').classList.remove('hidden');
+            document.getElementById('hudTop').classList.add('hidden');
+            document.getElementById('hudBottom').classList.add('hidden');
+            document.getElementById('miniLeaderboard').classList.add('hidden');
+            crosshair.classList.add('hidden'); weaponContainer.classList.add('hidden');
+        });
+
+        document.querySelectorAll('.weapon-pill').forEach(btn => btn.addEventListener('click', (e) => { e.stopPropagation(); selectWeapon(btn.dataset.weapon); }));
+        document.getElementById('fireBtn').addEventListener('click', (e) => { e.stopPropagation(); fireAt(width / 2, height / 2); });
+        document.getElementById('reloadBtn').addEventListener('click', (e) => { e.stopPropagation(); startReload(); });
+        document.getElementById('scopeBtn').addEventListener('click', (e) => { e.stopPropagation(); toggleScope(); });
+        document.getElementById('testHitBtn').addEventListener('click', (e) => { e.stopPropagation(); takeDamage(25, false, 'TEST-BOT'); });
+        document.getElementById('toggleCamBtn').addEventListener('click', (e) => { e.stopPropagation(); toggleCamera(false); });
+        document.getElementById('soundToggleBtn').addEventListener('click', (e) => { e.stopPropagation(); soundEnabled = !soundEnabled; e.currentTarget.textContent = soundEnabled ? '🔊' : '🔇'; });
+
+        canvas.addEventListener('pointerdown', (e) => {
+            if (!isPlaying) return;
+            if (e.button === 2 && currentWeapon.id === 'sniper') { toggleScope(); return; }
+            e.preventDefault();
+            fireAt(demoBotMode ? e.clientX : width / 2, demoBotMode ? e.clientY : height / 2);
+        });
+        canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+        window.addEventListener('keydown', (e) => {
+            if (!isPlaying) return;
+            if (e.code === 'Space') { e.preventDefault(); fireAt(width / 2, height / 2); }
+            if (e.code === 'KeyR') startReload();
+            if (e.key === '1') selectWeapon('rifle');
+            if (e.key === '2') selectWeapon('pistol');
+            if (e.key === '3') selectWeapon('sniper');
+        });
+
+        window.onload = () => { resize(); selectWeapon('rifle'); requestAnimationFrame(loop); };
+    </script>
+</body>
+</html>
